@@ -1,0 +1,63 @@
+name: Build
+
+# Every change is built and tested here, in public.
+# Pushing a version tag (v1.0.0) also publishes the app, built from exactly that code.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: cmd
+        run: call .\build.cmd
+      - name: Test
+        shell: cmd
+        run: .\tests\Tests.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MidnightSync
+          path: |
+            MidnightSync.exe
+            README.md
+            LICENSE
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write        # create the release
+      id-token: write        # sign the proof of where the app was built
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: MidnightSync
+          path: app
+      - name: Package
+        run: |
+          cp app/MidnightSync.exe .
+          (cd app && zip ../MidnightSync.zip MidnightSync.exe README.md LICENSE)
+          sha256sum MidnightSync.exe MidnightSync.zip | tee SHA256SUMS.txt
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            MidnightSync.exe
+            MidnightSync.zip
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" MidnightSync.exe MidnightSync.zip SHA256SUMS.txt
+          --repo "$GITHUB_REPOSITORY" --title "Midnight Sync $GITHUB_REF_NAME" --verify-tag
+          --notes "Download MidnightSync.zip, unzip it and open MidnightSync.exe. You need Windows 10 or 11 and VLC 3. Built by GitHub from the code at this tag; see the README for how to check that."

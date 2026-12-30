@@ -1,0 +1,10 @@
+# Built files. The app is shared through GitHub Releases, not the source tree.
+*.exe
+*.zip
+*.pdb
+
+# Editors and Windows
+.vs/
+.vscode/
+Thumbs.db
+desktop.ini
