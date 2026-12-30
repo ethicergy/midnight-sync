@@ -102,7 +102,7 @@ namespace MidnightSync
 
         public string Movie = "";
         public string Scene = "";
-        public string Vlc = "";
+        public string Player = "";
         public DateTime Target = NextNewYear(DateTime.Now);
         public int LagMs = 0;
         public bool Fullscreen = true;
@@ -123,7 +123,8 @@ namespace MidnightSync
                 string v; DateTime d; int n;
                 if (map.TryGetValue("movie", out v)) s.Movie = v;
                 if (map.TryGetValue("scene", out v)) s.Scene = v;
-                if (map.TryGetValue("vlc", out v)) s.Vlc = v;
+                if (map.TryGetValue("vlc", out v)) s.Player = v;      // name used by version 1.0
+                if (map.TryGetValue("player", out v)) s.Player = v;
                 if (map.TryGetValue("target", out v)
                     && DateTime.TryParseExact(v, "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out d)
                     && d > DateTime.Now) s.Target = d;
@@ -141,7 +142,7 @@ namespace MidnightSync
             {
                 Directory.CreateDirectory(Folder);
                 File.WriteAllLines(FilePath, new[] {
-                    "movie=" + Movie, "scene=" + Scene, "vlc=" + Vlc,
+                    "movie=" + Movie, "scene=" + Scene, "player=" + Player,
                     "target=" + Target.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
                     "lagms=" + LagMs, "fullscreen=" + (Fullscreen ? "yes" : "no") });
             }

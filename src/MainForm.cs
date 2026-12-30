@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Threading;
@@ -42,7 +43,7 @@ namespace MidnightSync
 
         readonly Settings settings = Settings.Load();
         readonly TrueClock clock = new TrueClock();
-        readonly object gate = new object();        // guards engine and vlc between the window and the worker
+        readonly object gate = new object();        // guards engine and player between the window and the worker
         readonly System.Windows.Forms.Timer ui = new System.Windows.Forms.Timer { Interval = 100 };
 
         TextBox movieBox, sceneBox;
@@ -52,7 +53,10 @@ namespace MidnightSync
         Button browse, find, useCurrent, earlier, later, arm, rehearse, stop;
         Label big, caption, status, startInfo, clockInfo, powerInfo;
 
-        Vlc vlc;
+        const string OtherPlayer = "Another copy or folder...";
+        ComboBox playerBox;
+        PlayerApp player;
+        string playerExe;
         Engine engine;
         DateTime engineTarget;
         string engineMovie;
@@ -65,7 +69,7 @@ namespace MidnightSync
             Text = "Midnight Sync";
             AutoScaleDimensions = new SizeF(96, 96);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(760, 560);
+            ClientSize = new Size(760, 602);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -78,58 +82,64 @@ namespace MidnightSync
             movieBox.ReadOnly = true;
             browse = MakeButton("Browse", 640, 19, 96, false);
 
-            MakeLabel("Scene time", 24, 66, 100, Dim);
-            sceneBox = MakeText(settings.Scene, 150, 62, 110);
-            earlier = MakeButton("-0.1", 268, 61, 56, false);
-            later = MakeButton("+0.1", 328, 61, 56, false);
-            find = MakeButton("Open in VLC", 396, 61, 140, false);
-            useCurrent = MakeButton("Use current moment", 544, 61, 192, false);
+            MakeLabel("Player", 24, 66, 100, Dim);
+            playerBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(150, 62), Width = 232, FlatStyle = FlatStyle.Flat, BackColor = Panel, ForeColor = Ink };
+            Controls.Add(playerBox);
+            ListPlayers();
+            playerBox.SelectionChangeCommitted += delegate { PlayerPicked(); };
 
-            MakeLabel("Lands at", 24, 108, 100, Dim);
+            MakeLabel("Scene time", 24, 108, 100, Dim);
+            sceneBox = MakeText(settings.Scene, 150, 104, 110);
+            earlier = MakeButton("-0.1", 268, 103, 56, false);
+            later = MakeButton("+0.1", 328, 103, 56, false);
+            find = MakeButton("Open in player", 396, 103, 140, false);
+            useCurrent = MakeButton("Use current moment", 544, 103, 192, false);
+
+            MakeLabel("Lands at", 24, 150, 100, Dim);
             targetBox = new DateTimePicker
             {
                 Format = DateTimePickerFormat.Custom, CustomFormat = "d MMM yyyy   HH:mm:ss",
-                Location = new Point(150, 104), Width = 232
+                Location = new Point(150, 146), Width = 232
             };
             targetBox.Value = settings.Target;
             Controls.Add(targetBox);
 
-            MakeLabel("Screen delay", 24, 150, 122, Dim);
+            MakeLabel("Screen delay", 24, 192, 122, Dim);
             lagBox = new NumericUpDown
             {
-                Minimum = -5000, Maximum = 5000, Increment = 10, Value = settings.LagMs, Location = new Point(150, 146),
+                Minimum = -5000, Maximum = 5000, Increment = 10, Value = settings.LagMs, Location = new Point(150, 188),
                 Width = 90, BackColor = Panel, ForeColor = Ink, BorderStyle = BorderStyle.FixedSingle
             };
             Controls.Add(lagBox);
-            MakeLabel("ms, for a slow TV or Bluetooth speaker", 250, 150, 480, Dim);
+            MakeLabel("ms, for a slow TV or Bluetooth speaker", 250, 192, 480, Dim);
 
-            fullBox = new CheckBox { AccessibleName = "Go fullscreen when the movie starts", Checked = settings.Fullscreen, Location = new Point(150, 184), Size = new Size(20, 24) };
+            fullBox = new CheckBox { AccessibleName = "Go fullscreen when the movie starts", Checked = settings.Fullscreen, Location = new Point(150, 226), Size = new Size(20, 24) };
             Controls.Add(fullBox);
-            Label fullText = MakeLabel("Go fullscreen when the movie starts", 174, 184, 440, Ink);
+            Label fullText = MakeLabel("Go fullscreen when the movie starts", 174, 226, 440, Ink);
             fullText.Click += delegate { if (fullBox.Enabled) fullBox.Checked = !fullBox.Checked; };
 
-            startInfo = MakeLabel("", 24, 224, 712, Gold);
+            startInfo = MakeLabel("", 24, 266, 712, Gold);
             startInfo.Font = new Font("Segoe UI Semibold", 11.5f);
             startInfo.Height = 28;
             startInfo.TextAlign = ContentAlignment.MiddleCenter;
 
-            big = MakeLabel("", 24, 258, 712, Ink);
+            big = MakeLabel("", 24, 300, 712, Ink);
             big.Font = new Font("Segoe UI Light", 48f);
             big.Height = 92;
             big.TextAlign = ContentAlignment.MiddleCenter;
-            caption = MakeLabel("", 24, 350, 712, Dim);
+            caption = MakeLabel("", 24, 392, 712, Dim);
             caption.TextAlign = ContentAlignment.MiddleCenter;
-            status = MakeLabel("", 24, 378, 712, Ink);
+            status = MakeLabel("", 24, 420, 712, Ink);
             status.Height = 44;
             status.TextAlign = ContentAlignment.MiddleCenter;
 
-            arm = MakeButton("Arm", 24, 432, 340, true);
-            rehearse = MakeButton("Rehearse (2 min)", 374, 432, 206, false);
-            stop = MakeButton("Sync off", 590, 432, 146, false);
+            arm = MakeButton("Arm", 24, 474, 340, true);
+            rehearse = MakeButton("Rehearse (2 min)", 374, 474, 206, false);
+            stop = MakeButton("Sync off", 590, 474, 146, false);
             arm.Height = rehearse.Height = stop.Height = 44;
 
-            clockInfo = MakeLabel("Checking the PC clock against internet time...", 24, 492, 712, Dim);
-            powerInfo = MakeLabel("", 24, 518, 712, Dim);
+            clockInfo = MakeLabel("Checking the PC clock against internet time...", 24, 534, 712, Dim);
+            powerInfo = MakeLabel("", 24, 560, 712, Dim);
 
             browse.Click += delegate { Browse(); };
             find.Click += delegate { OpenForScene(); };
@@ -206,7 +216,7 @@ namespace MidnightSync
                         if (engine != null)
                         {
                             ReopenIfNeeded();
-                            engine.Step(clock.UtcNow, vlc);
+                            engine.Step(clock.UtcNow, player);
                         }
                     }
                 }
@@ -215,15 +225,15 @@ namespace MidnightSync
             }
         }
 
-        // Nobody may be watching during the countdown, so if VLC closes then, bring it back.
+        // Nobody may be watching during the countdown, so if the player closes then, bring it back.
         void ReopenIfNeeded()
         {
-            if (engine.Phase != Phase.Countdown || vlc.Running) return;
+            if (engine.Phase != Phase.Countdown || player.Running) return;
             DateTime now = DateTime.UtcNow;
             if (relaunchAt == DateTime.MinValue) { relaunchAt = now.AddSeconds(5); return; }
             if (now < relaunchAt) return;
             relaunchAt = DateTime.MinValue;
-            vlc.Launch(engineMovie, "");
+            player.Launch(engineMovie, 0);
         }
 
         // ---- buttons ----
@@ -257,20 +267,46 @@ namespace MidnightSync
         bool Prepare()
         {
             if (!File.Exists(movieBox.Text)) { Complain("Pick a movie file first."); return false; }
-            if (vlc != null) return true;
-            string exe = File.Exists(settings.Vlc) ? settings.Vlc : Vlc.Find();
-            if (exe == null)
+            PlayerChoice choice = playerBox.SelectedItem as PlayerChoice;
+            if (choice == null) { Complain("No supported player was found. Install one of these, or pick its program file from the Player list: " + PlayerChoice.Supported + "."); return false; }
+            if (player != null && playerExe == choice.Exe) return true;
+            lock (gate)
             {
-                MessageBox.Show(this, "VLC wasn't found. If it's installed, point to vlc.exe next. If not, get it from videolan.org.", Text);
-                using (OpenFileDialog d = new OpenFileDialog { Title = "Find vlc.exe", Filter = "VLC|vlc.exe" })
-                {
-                    if (d.ShowDialog(this) != DialogResult.OK) return false;
-                    exe = d.FileName;
-                }
-                settings.Vlc = exe;
+                if (player != null) player.Close();
+                engine = null;
+                player = choice.Create();
+                playerExe = choice.Exe;
             }
-            vlc = new Vlc(exe);
             return true;
+        }
+
+        void ListPlayers()
+        {
+            List<PlayerChoice> found = PlayerChoice.FindInstalled();
+            PlayerChoice saved = PlayerChoice.From(settings.Player);
+            if (saved != null && !found.Exists(c => string.Equals(c.Exe, saved.Exe, StringComparison.OrdinalIgnoreCase))) found.Add(saved);
+            playerBox.Items.Clear();
+            foreach (PlayerChoice c in found) playerBox.Items.Add(c);
+            playerBox.Items.Add(OtherPlayer);
+            int index = saved == null ? -1 : found.FindIndex(c => string.Equals(c.Exe, saved.Exe, StringComparison.OrdinalIgnoreCase));
+            playerBox.SelectedIndex = found.Count == 0 ? -1 : Math.Max(0, index);
+        }
+
+        void PlayerPicked()
+        {
+            if (playerBox.SelectedItem as string != OtherPlayer)
+            {
+                settings.Player = ((PlayerChoice)playerBox.SelectedItem).Exe;
+                settings.Save();
+                return;
+            }
+            using (OpenFileDialog d = new OpenFileDialog { Title = "Find your player's program file", Filter = "Programs|*.exe" })
+            {
+                PlayerChoice c = d.ShowDialog(this) == DialogResult.OK ? PlayerChoice.From(d.FileName) : null;
+                if (c != null) settings.Player = c.Exe;
+                else if (d.FileName != "") Complain("That player isn't supported. These are: " + PlayerChoice.Supported + ".");
+            }
+            ListPlayers();
         }
 
         void Complain(string text) { MessageBox.Show(this, text, Text, MessageBoxButtons.OK, MessageBoxIcon.Information); }
@@ -280,23 +316,22 @@ namespace MidnightSync
             if (!Prepare()) return;
             Remember();
             double t;
-            string from = TimeText.TryParse(sceneBox.Text, out t) && t > 10 ? "--start-time=" + (int)(t - 10) : "";
-            LaunchVlc(from);
+            LaunchPlayer(TimeText.TryParse(sceneBox.Text, out t) && t > 10 ? t - 10 : 0);
         }
 
-        bool LaunchVlc(string extra)
+        bool LaunchPlayer(double startAt)
         {
             Cursor = Cursors.WaitCursor;
-            try { lock (gate) vlc.Launch(movieBox.Text, extra); return true; }
-            catch (Exception e) { Complain("VLC couldn't be opened: " + e.Message); return false; }
+            try { lock (gate) player.Launch(movieBox.Text, startAt); return true; }
+            catch (Exception e) { Complain("The player couldn't be opened: " + e.Message); return false; }
             finally { Cursor = Cursors.Default; }
         }
 
         void UseCurrent()
         {
             PlayerStatus s = null;
-            if (vlc != null) lock (gate) s = vlc.Read();
-            if (s == null || !s.Loaded) { Complain("Click \"Open in VLC\" first, then pause VLC on the exact moment."); return; }
+            if (player != null) lock (gate) s = player.Read();
+            if (s == null || !s.Loaded) { Complain("Click \"Open in player\" first, then pause on the exact moment."); return; }
             sceneBox.Text = TimeText.Format(s.Time, 2);
             Remember();
         }
@@ -309,7 +344,7 @@ namespace MidnightSync
             if (target <= clock.UtcNow.AddSeconds(5)) { Complain("That moment has already passed. Pick a later one."); return; }
             if (!Prepare()) return;
             Remember();
-            if (!LaunchVlc("")) return;
+            if (!LaunchPlayer(0)) return;
             lock (gate)
             {
                 engineTarget = target;
@@ -322,7 +357,7 @@ namespace MidnightSync
 
         void SyncOff()
         {
-            lock (gate) if (engine != null) engine.SyncOff(vlc);
+            lock (gate) if (engine != null) engine.SyncOff(player);
         }
 
         void OnClosing(object sender, FormClosingEventArgs e)
@@ -335,7 +370,7 @@ namespace MidnightSync
             ui.Stop();
             Remember();
             KeepAwake.Set(false);
-            lock (gate) if (active && engine.Phase == Phase.Syncing) engine.SyncOff(vlc);
+            lock (gate) if (active && engine.Phase == Phase.Syncing) engine.SyncOff(player);
         }
 
         // ---- display ----
@@ -346,12 +381,12 @@ namespace MidnightSync
             Engine e = engine;
             bool active = e != null && (e.Phase == Phase.Countdown || e.Phase == Phase.Syncing);
 
-            foreach (Control c in new Control[] { movieBox, sceneBox, targetBox, lagBox, fullBox, browse, find, useCurrent, earlier, later, rehearse })
+            foreach (Control c in new Control[] { movieBox, playerBox, sceneBox, targetBox, lagBox, fullBox, browse, find, useCurrent, earlier, later, rehearse })
                 if (c.Enabled == active) c.Enabled = !active;
             stop.Enabled = active;
-            bool canRearm = !active || (e.Phase == Phase.Syncing && vlc != null && !vlc.Running);
+            bool canRearm = !active || (e.Phase == Phase.Syncing && player != null && !player.Running);
             arm.Enabled = canRearm && !(active && rehearsing);
-            arm.Text = active ? (canRearm ? "Reopen VLC and resync" : "Armed") : "Arm";
+            arm.Text = active ? (canRearm ? "Reopen and resync" : "Armed") : "Arm";
             arm.BackColor = arm.Enabled ? Gold : Panel;
             KeepAwake.Set(active);
 
@@ -362,7 +397,7 @@ namespace MidnightSync
                 startInfo.Text = (rehearsing ? "Rehearsal: the scene lands at " : "The scene lands at ") + engineTarget.ToLocalTime().ToString("HH:mm:ss");
                 if (e.Phase == Phase.Countdown) { SetBig(e.StartTime - now, "until the movie starts, at " + e.StartTime.ToLocalTime().ToString("HH:mm:ss")); }
                 else SetBig(engineTarget - now, "until the scene");
-                status.Text = e.Phase == Phase.Syncing && !vlc.Running ? "VLC was closed. Reopen it and it picks up at the right spot." : e.Message;
+                status.Text = e.Phase == Phase.Syncing && !player.Running ? "The player was closed. Reopen it and it picks up at the right spot." : e.Message;
             }
             else
             {

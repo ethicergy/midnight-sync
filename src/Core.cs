@@ -56,7 +56,8 @@ namespace MidnightSync
         void Pause();
         void Seek(double seconds);
         void SetRate(double rate);
-        void Fullscreen();
+        bool Fullscreen();      // false when the player isn't ready for it yet
+        double SmallestStep { get; }   // smallest speed change the player can make
     }
 
     public enum Phase { Countdown, Syncing, Done, Off }
@@ -65,7 +66,7 @@ namespace MidnightSync
     {
         public const double CatchUpRate = 1.10;
         public const double SlowRate = 0.95;
-        public const double TrimStep = 0.03;
+        public const double GentleStep = 0.03;    // barely noticeable
         public const double QuietZone = 120;      // no real catching up this close to the scene
 
         const double TrimLimit = 1.5;             // errors below this get a barely noticeable speed change
@@ -90,6 +91,8 @@ namespace MidnightSync
         bool wasPlaying;
         bool rewound;
         int retries;
+        bool wantFullscreen;
+        DateTime lastFullscreenTry = DateTime.MinValue;
         DateTime loadedAt = DateTime.MinValue;
         DateTime startedAt = DateTime.MinValue;
         DateTime lastReplay = DateTime.MinValue;
@@ -110,7 +113,7 @@ namespace MidnightSync
             this.fullscreen = fullscreen;
             SpeedWorks = true;
             Phase = Phase.Countdown;
-            Message = "Loading the movie in VLC...";
+            Message = "Loading the movie...";
         }
 
         public DateTime StartTime { get { return target.AddSeconds(-(scene + lag)); } }
@@ -130,7 +133,7 @@ namespace MidnightSync
         {
             if (Phase == Phase.Syncing) player.SetRate(1);
             Phase = Phase.Off;
-            Message = "Sync is off. VLC is all yours.";
+            Message = "Sync is off. The player is all yours.";
         }
 
         public void Step(DateTime now, IPlayer player)
@@ -140,8 +143,8 @@ namespace MidnightSync
             double toScene = (target - now).TotalSeconds;
             PlayerStatus s = player.Read();
             if (toScene <= 0) { Finish(player, s, now); return; }
-            if (s == null) { Message = "Waiting for VLC..."; samples.Clear(); loadedAt = DateTime.MinValue; rewound = false; return; }
-            if (!s.Loaded) { Message = "VLC has no movie loaded. Use Stop, then Arm again."; samples.Clear(); wasPlaying = false; return; }
+            if (s == null) { Message = "Waiting for the player..."; samples.Clear(); loadedAt = DateTime.MinValue; rewound = false; return; }
+            if (!s.Loaded) { Message = "No movie is loaded in the player. Click Sync off, then Arm again."; samples.Clear(); wasPlaying = false; return; }
 
             if (Phase == Phase.Countdown) StepCountdown(now, player, s);
             else StepSync(now, toScene, player, s);
@@ -182,7 +185,7 @@ namespace MidnightSync
                 Jumps++;
             }
             if (!s.Playing) player.Play();
-            if (fullscreen) player.Fullscreen();
+            wantFullscreen = fullscreen;
             Phase = Phase.Syncing;
             startedAt = now;
             wasPlaying = true;
@@ -228,6 +231,13 @@ namespace MidnightSync
                 if (behindNow > TrimLimit || behindNow < -TrimLimit) { Correct(now, toScene, player); return; }
             }
 
+            // Some players have no video window until they really play, so keep asking for a while.
+            if (wantFullscreen && (now - lastFullscreenTry).TotalSeconds > 0.4)
+            {
+                lastFullscreenTry = now;
+                if (player.Fullscreen() || (now - startedAt).TotalSeconds > 15) wantFullscreen = false;
+            }
+
             if (now < quietUntil) return;
 
             // VLC only refreshes its clock about four times a second, so the smallest lag seen lately is the true one.
@@ -263,12 +273,13 @@ namespace MidnightSync
                 return;
             }
 
+            double step = Math.Max(GentleStep, player.SmallestStep);
             if (size <= TrimLimit)
             {
                 bool finishingCatchUp = wantedRate == CatchUpRate && Behind > 0.15;
                 if (finishingCatchUp && toScene > QuietZone) { ApplyRate(now, player, CatchUpRate); }
                 else if (size > Deadband || (Trimming && size > 0.03 && Math.Sign(Behind) == Math.Sign(wantedRate - 1)))
-                    ApplyRate(now, player, Behind > 0 ? 1 + TrimStep : 1 - TrimStep);
+                    ApplyRate(now, player, Behind > 0 ? 1 + step : 1 - step);
                 else ApplyRate(now, player, 1);
                 catchStart = DateTime.MinValue;
                 Message = size < 0.5 ? "Playing, in sync." : "Playing, fine-tuning.";
@@ -297,7 +308,7 @@ namespace MidnightSync
                 Words(Behind), Words(Behind / (CatchUpRate - 1)));
         }
 
-        bool Trimming { get { return wantedRate != 1 && Math.Abs(wantedRate - 1) <= TrimStep + 0.001; } }
+        bool Trimming { get { return wantedRate != 1; } }
 
         // Some setups ignore speed changes, or can't keep up with them. Notice, and jump instead.
         void CheckSpeedWorks(DateTime now)

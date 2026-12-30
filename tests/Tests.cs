@@ -1,5 +1,5 @@
 // Tests.exe                          simulated nights, no VLC needed
-// Tests.exe live <movie> <scene> <seconds> <pauseAt> <pauseFor> <vlc args>   the real VLC
+// Tests.exe live <player.exe> <movie> <scene> <seconds> <pauseAt> <pauseFor> [stopAfter]   a real player
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -10,7 +10,8 @@ namespace MidnightSync
     class FakePlayer : IPlayer
     {
         public double Pos, Rate = 1, SeekCost = 0.8, StartCost = 0.3, Drift = 0;
-        public bool Playing, IgnoreRate;
+        public bool Playing, IgnoreRate, Coarse;
+        public double SmallestStep { get { return Coarse ? 0.1 : 0.01; } }
         public double Fastest = 1;
         double shown, stall, sinceShown;
 
@@ -31,9 +32,11 @@ namespace MidnightSync
         public PlayerStatus Read() { return new PlayerStatus { Playing = Playing, Paused = !Playing, Time = shown, Length = 20000, Rate = Rate }; }
         public void Play() { if (!Playing) { Playing = true; stall += StartCost; } }
         public void Pause() { Playing = false; shown = Pos; }
-        public void Seek(double s) { Pos = shown = s; stall = SeekCost; }
-        public void SetRate(double r) { Rate = r; Fastest = Math.Max(Fastest, r); }
-        public void Fullscreen() { }
+        public void Seek(double s) { if (Coarse) s = Math.Floor(s / 4) * 4; Pos = shown = s; stall = SeekCost; }
+        public void SetRate(double r) { if (Coarse && Math.Abs(r - 1) < 0.04) r = 1; Rate = r; Fastest = Math.Max(Fastest, r); }
+        public int FullscreenAsks;
+        public bool Fullscreen() { return Playing && ++FullscreenAsks == 3; }   // refuses twice, like VLC while it opens its window
+
     }
 
     static class Tests
@@ -93,6 +96,7 @@ namespace MidnightSync
 
             Night n = Run(T, 5 * 3600, null, null, 0);
             Check(Math.Abs(n.StartedAt) < 0.15 && Math.Abs(error) < 0.2 && n.E.Jumps == 0, "armed 5 h early: starts on time, lands " + error.ToString("0.000"));
+            Check(n.P.FullscreenAsks == 3, "keeps asking for fullscreen until it works, then stops");
             n = Run(4.2 * 3600, 5 * 3600, null, null, 0);
             Check(Math.Abs(error) < 0.2 && n.E.Jumps == 0, "extended LOTR length lands " + error.ToString("0.000"));
             n = Run(T, 3600, null, null, 0);
@@ -113,6 +117,10 @@ namespace MidnightSync
             Check(Math.Abs(error) < 0.2, "20 s pause in the last minute lands " + error.ToString("0.000"));
             n = Run(T, 9000, new[] { new[] { 1000.0, 300.0 } }, p => p.IgnoreRate = true, 0);
             Check(Math.Abs(error) < 0.35 && !n.E.SpeedWorks, "speed ignored by VLC: jumps instead, lands " + error.ToString("0.000"));
+            n = Run(T, 9000, new[] { new[] { 1000.0, 300.0 } }, p => p.Coarse = true, 0);
+            Check(Math.Abs(error) < 0.2 && n.E.Jumps == 0, "coarse speed steps, 5 min pause, lands " + error.ToString("0.000") + ", jumps " + n.E.Jumps);
+            n = Run(T, 3600, new[] { new[] { 7000.0, 1200.0 } }, p => p.Coarse = true, 0);
+            Check(Math.Abs(error) < 0.2, "jumps only to keyframes, late join and 20 min pause, lands " + error.ToString("0.000") + ", jumps " + n.E.Jumps);
             n = Run(T, 9000, null, p => p.Drift = -0.0005, 0);
             Check(Math.Abs(error) < 0.2 && n.E.Jumps == 0, "slow playback clock is trimmed, lands " + error.ToString("0.000"));
             n = Run(T, 9000, null, null, 0.2);
@@ -123,11 +131,11 @@ namespace MidnightSync
 
         static void Live(string[] a)
         {
-            double scene = double.Parse(a[2]), total = double.Parse(a[3]), pauseAt = double.Parse(a[4]), pauseFor = double.Parse(a[5]);
-            Vlc vlc = new Vlc(Vlc.Find());
-            vlc.Launch(a[1], a.Length > 6 ? a[6] : "");
+            double scene = double.Parse(a[3]), total = double.Parse(a[4]), pauseAt = double.Parse(a[5]), pauseFor = double.Parse(a[6]);
+            PlayerApp player = PlayerChoice.From(a[1]).Create();
+            player.Launch(a[2], 0);
             DateTime begin = DateTime.UtcNow, target = begin.AddSeconds(total);
-            Engine e = new Engine(target, scene, 0, false);
+            Engine e = new Engine(target, scene, 0, true);
             bool paused = false, resumed = pauseFor <= 0;
             string last = "";
             double nextPrint = 0;
@@ -136,20 +144,20 @@ namespace MidnightSync
             {
                 if ((DateTime.UtcNow - begin).TotalSeconds > stopAfter)
                 {
-                    Console.WriteLine("stopped early at speed {0}, {1:0.00} s behind, speed works: {2}", vlc.Read().Rate, e.Behind, e.SpeedWorks);
-                    vlc.Close();
+                    Console.WriteLine("stopped early at speed {0}, {1:0.00} s behind, speed works: {2}", player.Read().Rate, e.Behind, e.SpeedWorks);
+                    player.Close();
                     return;
                 }
                 DateTime now = DateTime.UtcNow;
                 double t = (now - begin).TotalSeconds;
-                e.Step(now, vlc);
-                if (!resumed && !paused && t >= pauseAt) { vlc.Pause(); paused = true; Console.WriteLine("-- pause"); }
-                if (paused && !resumed && t >= pauseAt + pauseFor) { vlc.Play(); resumed = true; Console.WriteLine("-- play"); }
+                e.Step(now, player);
+                if (!resumed && !paused && t >= pauseAt) { player.Pause(); paused = true; Console.WriteLine("-- pause"); }
+                if (paused && !resumed && t >= pauseAt + pauseFor) { player.Play(); resumed = true; Console.WriteLine("-- play"); }
                 if (e.Message != last || t >= nextPrint) { Console.WriteLine("{0,6:0.0}s  behind {1,7:0.000}  {2}", t, e.Behind, e.Message); last = e.Message; nextPrint = t + 5; }
                 Thread.Sleep(80);
             }
             Check(e.SceneError.HasValue && Math.Abs(e.SceneError.Value) < 0.5, "landed, error " + e.SceneError);
-            vlc.Close();
+            player.Close();
         }
 
         static int Main(string[] args)

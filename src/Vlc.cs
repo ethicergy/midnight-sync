@@ -7,11 +7,10 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
-using Microsoft.Win32;
 
 namespace MidnightSync
 {
-    public class Vlc : IPlayer
+    public class Vlc : PlayerApp
     {
         // VLC's stock page only reports whole seconds. This one reports milliseconds.
         const string Page = @"<?vlc
@@ -33,46 +32,13 @@ end
 print(string.format('MS1 %s %d %d %d',vlc.playlist.status(),t,l,r))
 ?>";
 
-        readonly string exe;
-        Process process;
         string password;
         int port;
 
-        public Vlc(string exePath) { exe = exePath; }
+        public Vlc(string exe) : base(exe) { }
 
-        public bool Running
+        protected override void Open(string movie, double startAt)
         {
-            get { try { return process != null && !process.HasExited; } catch { return false; } }
-        }
-
-        public static string Find()
-        {
-            foreach (RegistryView view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
-            {
-                try
-                {
-                    using (RegistryKey root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view))
-                    using (RegistryKey key = root.OpenSubKey(@"SOFTWARE\VideoLAN\VLC"))
-                    {
-                        string dir = key == null ? null : key.GetValue("InstallDir") as string;
-                        if (dir != null && File.Exists(Path.Combine(dir, "vlc.exe"))) return Path.Combine(dir, "vlc.exe");
-                    }
-                }
-                catch { }
-            }
-            foreach (string name in new[] { "ProgramW6432", "ProgramFiles", "ProgramFiles(x86)" })
-            {
-                string dir = Environment.GetEnvironmentVariable(name);
-                if (string.IsNullOrEmpty(dir)) continue;
-                string path = Path.Combine(dir, @"VideoLAN\VLC\vlc.exe");
-                if (File.Exists(path)) return path;
-            }
-            return null;
-        }
-
-        public void Launch(string movie, string extraArguments)
-        {
-            Close();
             string web = Path.Combine(Settings.Folder, "vlc-page");
             Directory.CreateDirectory(web);
             File.WriteAllText(Path.Combine(web, "sync.json"), Page);
@@ -93,8 +59,8 @@ print(string.format('MS1 %s %d %d %d',vlc.playlist.status(),t,l,r))
                 + " --no-one-instance --no-one-instance-when-started-from-file --start-paused --rate=1"
                 + " --no-loop --no-repeat --no-random --no-input-fast-seek --qt-continue=0"
                 + " --no-qt-privacy-ask --no-video-title-show --mmdevice-passthrough=0 "
-                + extraArguments + " -- \"" + new Uri(movie).AbsoluteUri + "\"";
-            process = Process.Start(new ProcessStartInfo(exe, arguments) { UseShellExecute = false });
+                + "--start-time=" + startAt.ToString("0.###", CultureInfo.InvariantCulture) + " -- \"" + new Uri(movie).AbsoluteUri + "\"";
+            Run(arguments);
         }
 
         string Send(string query)
@@ -117,7 +83,7 @@ print(string.format('MS1 %s %d %d %d',vlc.playlist.status(),t,l,r))
             try { Send(query); } catch (WebException) { } catch (IOException) { }
         }
 
-        public PlayerStatus Read()
+        public override PlayerStatus Read()
         {
             if (!Running) return null;
             try { return ParseStatus(Send("")); }
@@ -139,26 +105,24 @@ print(string.format('MS1 %s %d %d %d',vlc.playlist.status(),t,l,r))
         }
 
         // VLC's "pause" is a toggle, so check before using it.
-        public void Pause()
+        public override void Pause()
         {
             PlayerStatus s = Read();
             if (s != null && s.Playing) Command("pause", null);
         }
 
-        public void Play() { Command("play", null); }
-        public void Seek(double seconds) { Command("seek", seconds * 1000); }
-        public void SetRate(double rate) { Command("rate", rate * 1000); }
-        public void Fullscreen() { Command("full", null); }
-
-        /// <summary>Closes only the VLC window this app opened.</summary>
-        public void Close()
+        public override void Play() { Command("play", null); }
+        public override void Seek(double seconds) { Command("seek", seconds * 1000); }
+        public override void SetRate(double rate) { Command("rate", rate * 1000); }
+        public override bool Fullscreen()
         {
-            if (Running)
-            {
-                Command("quit", null);
-                try { if (!process.WaitForExit(3000)) process.Kill(); } catch { }
-            }
-            process = null;
+            // While VLC has no video window yet, the page fails and there is no proper reply.
+            if (!Running) return false;
+            try { return ParseStatus(Send("?command=full")) != null; }
+            catch (WebException) { return false; }
+            catch (IOException) { return false; }
         }
+
+        protected override void AskToClose() { Command("quit", null); }
     }
 }
