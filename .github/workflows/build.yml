@@ -4,7 +4,7 @@ name: Build
 # Pushing a version tag (v1.0.0) also publishes the app, built from exactly that code.
 on:
   push:
-    branches: [main]
+    branches: [main, browser-extension]
     tags: ["v*"]
   pull_request:
 
@@ -30,6 +30,16 @@ jobs:
             README.md
             LICENSE
           if-no-files-found: error
+
+  extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the browser extension
+        run: |
+          for f in extension/*.js; do node --check "$f"; done
+          node -e "JSON.parse(require('fs').readFileSync('extension/manifest.json'))"
+          node extension/tests/engine.test.js
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

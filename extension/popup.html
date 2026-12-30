@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Midnight Sync</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<header><h1>Midnight Sync</h1><span id="site"></span></header>
+<main>
+  <label for="scene">Scene time</label>
+  <div class="row"><input id="scene" placeholder="2:22:38.95" autocomplete="off" spellcheck="false"><button id="current">Use current moment</button></div>
+  <label for="target">Lands at</label>
+  <input id="target" type="datetime-local" step="1">
+  <label for="lag">Screen delay (ms)</label>
+  <input id="lag" type="number" min="-5000" max="5000" step="10" value="0">
+  <section aria-live="off">
+    <p id="when"></p>
+    <p id="big">--:--:--</p>
+    <p id="caption"></p>
+  </section>
+  <p id="status" role="status"></p>
+  <div class="row"><button id="arm" class="primary">Arm</button><button id="rehearse">Rehearse</button><button id="off">Sync off</button></div>
+  <p id="clock"></p>
+</main>
+<script src="engine.js"></script>
+<script src="inject.js"></script>
+<script src="popup.js"></script>
+</body>
+</html>

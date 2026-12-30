@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Midnight Sync",
+  "version": "0.1.0",
+  "description": "Plays the movie in this tab so that your chosen scene lands exactly at midnight, even if you pause.",
+  "minimum_chrome_version": "116",
+  "permissions": ["activeTab", "scripting", "storage", "alarms", "power"],
+  "background": { "service_worker": "background.js" },
+  "action": {
+    "default_title": "Midnight Sync",
+    "default_popup": "popup.html",
+    "default_icon": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" }
+  },
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" }
+}
