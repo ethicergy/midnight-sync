@@ -1,6 +1,7 @@
 // PotPlayer, through the window messages its remote controls use. Widely used, but not officially documented.
 using System;
 using System.Globalization;
+using System.Threading;
 
 namespace MidnightSync
 {
@@ -9,6 +10,7 @@ namespace MidnightSync
         const int User = 0x400, GetLength = 0x5002, GetTime = 0x5004, SetTime = 0x5005, GetState = 0x5006, SetState = 0x5007, SendKey = 0x5010;
         IntPtr window;
         double rate = 1;
+        DateTime lastKey = DateTime.MinValue;
 
         public PotPlayer(string exe) : base(exe) { }
 
@@ -48,20 +50,27 @@ namespace MidnightSync
         public override void Pause() { Tell(SetState, 1); }
         public override void Seek(double seconds) { Tell(SetTime, (long)Math.Round(seconds * 1000)); }
 
-        // Default keys: Z is normal speed, C is 0.1 faster, X is 0.1 slower.
+        // Default keys: Z is normal speed, C is 0.1 faster, X is 0.1 slower. PotPlayer handles keys with a short
+        // delay and mixes them up when they come too quickly, so leave a gap, and send none that aren't needed.
         public override void SetRate(double value)
         {
-            Tell(SendKey, 'Z');
-            if (value > 1.05) Tell(SendKey, 'C');
-            else if (value < 0.96) Tell(SendKey, 'X');
-            rate = value;
+            double wanted = value > 1.05 ? 1.1 : value < 0.96 ? 0.9 : 1;
+            if (wanted == rate) return;
+            if (rate != 1) PressKey('Z');
+            if (wanted != 1) PressKey(wanted > 1 ? 'C' : 'X');
+            rate = wanted;
         }
 
+        void PressKey(char key)
+        {
+            int wait = (int)(400 - (DateTime.UtcNow - lastKey).TotalMilliseconds);
+            if (wait > 0 && wait <= 400) Thread.Sleep(wait);
+            Tell(SendKey, key);
+            lastKey = DateTime.UtcNow;
+        }
         public override bool Fullscreen()
         {
-            if (window == IntPtr.Zero) return false;
-            if (!Native.FillsScreen(window)) Tell(SendKey, 0x0D);   // Enter
-            return true;
+            return ToggleUntilFullscreen(window, () => Tell(SendKey, 0x0D));   // Enter
         }
 
         protected override void AskToClose() { Process.CloseMainWindow(); }

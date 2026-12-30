@@ -47,6 +47,18 @@ namespace MidnightSync
             Process = null;
         }
 
+        DateTime lastToggle = DateTime.MinValue;
+
+        /// <summary>For players that can only toggle fullscreen: true once the window fills the screen. Call until then.</summary>
+        protected bool ToggleUntilFullscreen(IntPtr window, Action toggle)
+        {
+            if (window == IntPtr.Zero) return false;
+            if (Native.FillsScreen(window)) return true;
+            // Leave time for the change to show, or a second toggle would undo the first.
+            if ((DateTime.UtcNow - lastToggle).TotalSeconds > 1.5) { lastToggle = DateTime.UtcNow; toggle(); }
+            return false;
+        }
+
         protected abstract void Open(string movie, double startAt);
         protected abstract void AskToClose();
         public abstract PlayerStatus Read();

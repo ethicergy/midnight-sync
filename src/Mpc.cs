@@ -113,7 +113,7 @@ namespace MidnightSync
         public override void Seek(double seconds) { Send(CmdSeek, seconds.ToString("0.000", CultureInfo.InvariantCulture)); }
         public override void SetRate(double value) { if (Send(CmdSpeed, value.ToString("0.00", CultureInfo.InvariantCulture))) rate = value; }
         // The API can only toggle fullscreen, so check first.
-        public override bool Fullscreen() { return player != IntPtr.Zero && (Native.FillsScreen(player) || Send(CmdFullscreen, "")); }
+        public override bool Fullscreen() { return ToggleUntilFullscreen(player, () => Send(CmdFullscreen, "")); }
         protected override void AskToClose() { Send(CmdClose, ""); }
     }
 }
